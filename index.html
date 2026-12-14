@@ -363,7 +363,7 @@ img{max-width:100%}
       <div class="card stack">
         <div class="row-wrap"><span class="tag tag-blue">第一關</span><span class="tag">+100 XP</span></div>
         <div class="card-title">🔍 健康偵查站</div>
-        <p class="card-sub">先看宣導影片，再讀三張健康知識卡，最後回答三題情境題。全部答對就能過關！</p>
+        <p class="card-sub">先看宣導影片「壞壞爭地盤」：檳榔弟<b>菁仔</b>帶著任務進入菸灰缸，要阻止香菸幫……事情卻跟他想的不一樣！看完再讀三張知識卡，回答 6 題影片題。全部答對就能過關！</p>
         <div class="card card-tight stack">
           <div style="font-weight:700">🎬 任務 A：看宣導影片 <span class="small muted" id="videoRange"></span></div>
           <div id="videoBox"></div>
@@ -371,7 +371,7 @@ img{max-width:100%}
         <div class="section-title">📚 任務 B：健康知識卡</div>
         <div class="stack" id="factBox"></div>
         <label class="check"><input type="checkbox" class="chk chk-1"> <span>我看完影片，也讀完三張知識卡了</span></label>
-        <div class="section-title">🧠 任務 C：情境題（要全部答對）</div>
+        <div class="section-title">🧠 任務 C：影片題（要全部答對）</div>
         <div id="quizBox"></div>
         <div class="row-wrap">
           <button class="btn btn-primary" onclick="finishStage1()">完成，前往第二關 →</button>
@@ -696,8 +696,9 @@ img{max-width:100%}
 /* ===================== 設定 ===================== */
 // ⚠️ 部署 GAS 後，把 Web App 網址貼在這裡（https://script.google.com/macros/s/……/exec）
 const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxX6jpDhL_d2_Ugq3JUN6zxVdAaOYAhkv4C4h9h_t8uzKhWPlDNvas_bA9s_0Rp1y-6/exec';
-const APP_VERSION = 'v1.0';
+const APP_VERSION = 'v1.1';
 const CHANGELOG = [
+  { version: 'v1.1', date: '2026-12-14', desc: '第一關放入宣導影片「壞壞爭地盤」（新北市政府衛生局，5 分 17 秒），情境題改為依影片內容出的 6 題：香菸的有害物質、檳榔是一級致癌物、二手菸、香菸的「長大」包裝、菸酒檳榔一起用的口腔癌風險、菁仔發現的大騙局；e度提問卡加入影片相關問題。' },
   { version: 'v1.0', date: '2026-12-13', desc: '初版：五關闖關（健康偵查站：影片＋知識卡＋三題情境題 → 因材網專屬 e度健康顧問提問與 AI 查證 → 拆解 8 句誘惑話術＋自己的拒絕台詞 → 雙人分鏡：A 寫第 1、2 格、B 寫第 3、4 格，Canva 共編 → 上傳作品畫廊、互評與心得），PTC 帳號登入、自動存檔與語音輸入，教師主控台表格／清單／圖卡三檢視。影片網址、e度名稱、作品畫廊資料夾都在試算表 Config 修改。' }
 ];
 const TOTAL_STEPS = 5;
@@ -721,15 +722,24 @@ const FACT_SOURCES = [
   { t: '衛福部：國小菸害防制教材', u: 'https://www.mohw.gov.tw/cp-16-77008-1.html' }
 ];
 const QUIZ = [
-  { id: 'q1', q: '1. 廟會時，阿伯笑著說：「來，吃一顆檳榔提神！」關於檳榔，下面哪一句是對的？',
-    opts: ['檳榔是天然的植物，吃了對身體好', '檳榔是一級致癌物，嚼檳榔是得口腔癌的主要原因', '只要不吞下去就不會有影響'], ans: 1,
-    exp: '檳榔被列為一級致癌物，就算是大人好意給的，也可以有禮貌地拒絕。' },
-  { id: 'q2', q: '2. 便利商店門口，有大哥哥要請你抽一根菸。依照法律，下面哪一句是對的？',
-    opts: ['只要有大人同意，小朋友就可以抽', '任何人都不可以提供或賣菸、酒、檳榔給 18 歲以下的人', '只有菸不可以，檳榔可以'], ans: 1,
-    exp: '法律保護 18 歲以下的兒童少年，提供的人會被處罰。' },
-  { id: 'q3', q: '3. 同學拿出一支像隨身碟的電子煙說：「這只是水蒸氣，還有葡萄味，不傷身啦！」你覺得呢？',
-    opts: ['對，有香味代表很安全', '不對，電子煙含有尼古丁和化學添加物，會影響大腦發育', '只要偶爾用一次就沒關係'], ans: 1,
-    exp: '香香的味道和可愛的外型，是電子煙的「包裝陷阱」。' }
+  { id: 'q1', q: '1. 影片裡，香菸自己說每一支香菸都有哪些東西？',
+    opts: ['只有水蒸氣和香味', '尼古丁、一氧化碳、焦油等幾千種化學物質', '維他命和植物纖維'], ans: 1,
+    exp: '香菸說這些物質會讓人得癌症、肺氣腫、肺炎，還會造成心臟病。' },
+  { id: 'q2', q: '2. 很多人以為「檳榔是植物，所以沒有毒」。影片裡的檳榔怎麼說？',
+    opts: ['對，植物都很健康', '其實檳榔天生就是一級致癌物，還會讓人上癮、一顆接一顆停不了', '只要不吞下去就沒關係'], ans: 1,
+    exp: '是植物不代表安全。檳榔還會破壞牙齒、牙齦，甚至造成心肌梗塞。' },
+  { id: 'q3', q: '3. 香菸說牠讓公共場所烏煙瘴氣。旁邊沒有抽菸的人會怎麼樣？',
+    opts: ['沒抽菸就完全不會受影響', '也逃不掉二手菸的氣味和危害', '只要戴帽子就沒事'], ans: 1,
+    exp: '二手菸會傷害身邊的人，所以不在別人旁邊抽菸、遠離二手菸都很重要。' },
+  { id: 'q4', q: '4. 檳榔說香菸一直被「包裝得比較高尚」。影片舉了哪個例子？',
+    opts: ['香菸的盒子是金色的', '電影主角會抽菸，香菸也被小朋友當成「長大的象徵」', '香菸很便宜'], ans: 1,
+    exp: '這就是「酷炫包裝」的誘惑：把有害的東西包裝成很帥、很大人的樣子。' },
+  { id: 'q5', q: '5. 影片說，菸、酒、檳榔「一起使用」，得口腔癌的機率會怎麼樣？',
+    opts: ['大約增加 2 倍', '大約增加 123 倍', '不會增加'], ans: 1,
+    exp: '影片也提醒：口腔癌不容易發現，發現時常常已經是晚期。' },
+  { id: 'q6', q: '6. 菁仔最後發現「原來這是一場大騙局」。牠發現了什麼？',
+    opts: ['香菸幫其實是好人', '菸、酒、檳榔外表不一樣，但用的都是傷害人的手段，想讓人類上癮', '人類最喜歡檳榔'], ans: 1,
+    exp: '外表不同，目的都一樣。所以影片最後說：戒菸、戒酒、戒檳榔。' }
 ];
 
 const TACTIC_CATS = [
@@ -774,6 +784,8 @@ const EXAMPLES = [
     ['回家後，媽媽給小明一個擁抱。', '「你好勇敢，做得很好！」'] ] }
 ];
 const PROMPT_CHIPS_EDU = [
+  '顧問！影片說菸、酒、檳榔一起使用，口腔癌機率會增加很多倍，為什麼一起用更危險？',
+  '顧問！影片裡香菸被包裝成「長大的象徵」，為什麼廣告和電影會讓人覺得抽菸很酷？',
   '顧問！嚼檳榔會對嘴巴和身體造成什麼傷害？',
   '顧問！電子煙裡面有什麼？為什麼對小朋友的大腦不好？',
   '顧問！什麼是二手菸和三手菸？我可以怎麼保護自己？',
@@ -794,7 +806,7 @@ const REFLECT_QS = [
 const PANEL_FIELDS = ['p1s', 'p1l', 'p2s', 'p2l', 'p3s', 'p3l', 'p4s', 'p4l'];
 
 const ANSWER_FIELDS = [
-  { key: 'quiz', label: '情境題', icon: '🧠', quiz: true },
+  { key: 'quiz', label: '影片題', icon: '🧠', quiz: true },
   { key: 'eduQuestion', label: '我問 e度的問題', icon: '❓' },
   { key: 'eduAnswer', label: 'e度的回答（自己的話）', icon: '🤖' },
   { key: 'eduVerify', label: 'AI 查證結果', icon: '🔍' },
@@ -812,7 +824,7 @@ const ANSWER_FIELDS = [
   { key: 'reflect3', label: '心得三：雙人合作', icon: '🤝' }
 ];
 
-let config = { minReflectChars: 20, galleryUrl: 'https://st887105.github.io/20261129/', galleryFolder: '（請老師在試算表 Config 填寫資料夾名稱）', eduName: '拒菸拒檳健康顧問 洋蔥寶寶（車城國小）', videoUrl: '', videoStart: '0', videoEnd: '0', videoTitle: '' };
+let config = { minReflectChars: 20, galleryUrl: 'https://st887105.github.io/20261129/', galleryFolder: '（請老師在試算表 Config 填寫資料夾名稱）', eduName: '拒菸拒檳健康顧問 洋蔥寶寶（車城國小）', videoUrl: 'https://youtu.be/6Rvjg5W41q8', videoStart: '0', videoEnd: '0', videoTitle: '壞壞爭地盤（新北市政府衛生局）' };
 let currentStudent = null;
 let viewStep = 1;
 let teacherPwd = '';
@@ -1538,7 +1550,7 @@ function progressHtml(s) {
 function kebabHtml(s) { return '<button class="kebab-btn" aria-label="更多動作" onclick="openKebab(event,\'' + escapeHtml(s.account) + '\')">⋮</button>'; }
 function renderTable(list) {
   $('teacherBox').innerHTML = '<div class="table-wrap"><table class="table"><thead><tr>' +
-    '<th>學員</th><th>進度</th><th>XP</th><th>情境題</th><th>e度提問</th><th>話術</th><th>夥伴・角色</th><th>漫畫標題</th><th>欣賞作品</th><th>更新時間</th><th></th></tr></thead><tbody>' +
+    '<th>學員</th><th>進度</th><th>XP</th><th>影片題</th><th>e度提問</th><th>話術</th><th>夥伴・角色</th><th>漫畫標題</th><th>欣賞作品</th><th>更新時間</th><th></th></tr></thead><tbody>' +
     list.map(s => '<tr><td><b>' + escapeHtml(s.name) + '</b><div class="small muted">' + escapeHtml(s.account) + '</div></td>' +
       '<td style="min-width:120px">' + progressHtml(s) + '</td><td>' + (s.xp || 0) + '</td>' +
       '<td>' + quizScore(s) + '/' + QUIZ.length + '</td>' +
