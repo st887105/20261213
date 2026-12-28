@@ -1,6 +1,7 @@
 /**
  * 車城國小｜拒菸拒檳小劇場 — GAS 後端（智慧路由：GET=JSONP、POST=text/plain）
- * 版本：v1.0（2026-12-13）
+ * 版本：v1.3（2026-12-28）全班同時登入、存檔不再排隊等同一把鎖
+ *   v1.0（2026-12-13）初版
  *
  * 安裝步驟：
  *  1. 建立 Google 試算表，命名「車城國小｜拒菸拒檳小劇場」
@@ -13,10 +14,12 @@
  */
 
 const SYSTEM_NAME = '車城國小｜拒菸拒檳小劇場';
+const BACKEND_VERSION = 'v1.3';
 const TOTAL_STEPS = 5;
 const XP_PER_STEP = 100;
 const MAX_FIELD_LEN = 20000;
 const TZ = 'Asia/Taipei';
+const SAVE_DEADLINE_MS = 60000; // 一次存檔卡超過這個時間就放棄寫入，避免很久以前的內容蓋掉新的
 
 const STUDENT_HEADERS = ['account', 'name', 'step', 'xp', 'completed',
   'quiz',
@@ -50,7 +53,7 @@ const PUBLIC_CONFIG_KEYS = ['minReflectChars', 'videoUrl', 'videoStart', 'videoE
 function doGet(e) {
   const p = (e && e.parameter) || {};
   let result;
-  try { result = route(p); } catch (err) { result = { ok: false, error: String(err && err.message || err) }; }
+  try { result = route(p); } catch (err) { result = errorResult(err); }
   const json = JSON.stringify(result);
   const cb = p.callback;
   if (cb && /^[A-Za-z0-9_]+$/.test(cb)) {
@@ -64,12 +67,22 @@ function doPost(e) {
   try {
     const data = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     result = route(data);
-  } catch (err) { result = { ok: false, error: String(err && err.message || err) }; }
+  } catch (err) { result = errorResult(err); }
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// 系統忙碌（鎖定逾時、試算表服務逾時）時回 busy，前端會自己等一下再試，不把原始錯誤丟給學生看
+function errorResult(err) {
+  const msg = String(err && err.message || err);
+  if (/鎖定|逾時|lock|timed? ?out|timeout|server error|internal error|內部錯誤|伺服器錯誤|Service (Spreadsheets|error)|服務/i.test(msg)) {
+    return { ok: false, busy: true, error: '系統現在比較忙，請稍等一下', detail: msg.slice(0, 200) };
+  }
+  return { ok: false, error: msg };
 }
 
 function route(p) {
   switch (p.action) {
+    case 'ping': return { ok: true, version: BACKEND_VERSION };
     case 'getConfig': return { ok: true, config: publicConfig() };
     case 'login': return login(p.account, p.name);
     case 'saveProgress': return saveProgress(p);
@@ -163,47 +176,92 @@ function publicConfig() {
 }
 function checkPwd(pwd) { return !!pwd && String(pwd) === String(readConfig().teacherPwd); }
 
-/* ===================== 學生 ===================== */
+/* ===================== 學生 =====================
+ * 登入與存檔都「不」使用整個系統共用的鎖。
+ * 原因（2026-12-28 課堂）：所有人共用一把鎖時，只要其中一次執行卡住，全班都要等它，等超過 20 秒就全部失敗。
+ * 為什麼不用鎖也安全：
+ *  1. 每位學生一列，不同學生寫不同列，不會互相影響。
+ *  2. 新學生用 appendRow（Google 保證不會兩個人寫到同一列）；同一帳號同時登入兩次時，以最上面那一列為準。
+ *  3. 同一位學生的存檔帶有順序號碼（sid + seq），晚到的舊存檔不會蓋掉新的。
+ */
 function login(account, name) {
   account = normAccount(account);
   name = String(name || '').trim().slice(0, 20);
   if (!/^ptc[a-z0-9]+$/.test(account)) return { ok: false, error: '帳號必須是 ptc 開頭的學校帳號' };
   if (!name) return { ok: false, error: '請輸入姓名' };
-  return withLock(() => {
-    const sh = studentSheet(), hm = headerMap(sh);
-    let rowNo = findRow(sh, hm, account);
-    if (rowNo < 0) {
-      rowNo = sh.getLastRow() + 1;
-      if (rowNo > sh.getMaxRows()) {
-        sh.insertRowsAfter(sh.getMaxRows(), 50);
-        sh.getRange(rowNo, 1, 50, sh.getMaxColumns()).setNumberFormat('@');
-      }
-      writeStudent(sh, hm, rowNo, { account: account, name: name, step: 1, xp: 0, completed: false, createdAt: now(), updatedAt: now() });
+  const sh = studentSheet(), hm = headerMap(sh);
+  let rowNo = findRow(sh, hm, account);
+  if (rowNo < 0) rowNo = createStudent(sh, hm, account, name);
+  if (rowNo < 0) return { ok: false, busy: true, error: '系統現在比較忙，請稍等一下' };
+  return { ok: true, student: readStudent(sh, hm, rowNo) };
+}
+
+function createStudent(sh, hm, account, name) {
+  if (sh.getMaxRows() - sh.getLastRow() < 5) addSpareRows(sh);
+  const t = now();
+  const s = { account: account, name: name, step: 1, xp: 0, completed: false, createdAt: t, updatedAt: t };
+  sh.appendRow(hm.list.map(k => (k && s[k] !== undefined) ? s[k] : ''));
+  SpreadsheetApp.flush();
+  // 同一帳號同時登入兩次：保留最上面那一列，把後面多出來的空白新列清掉（不刪列，避免其他人的列號跑掉）
+  const rows = findRows(sh, hm, account);
+  for (let i = 1; i < rows.length; i++) {
+    const d = readStudent(sh, hm, rows[i]);
+    if (d.account === account && d.step === 1 && d.xp === 0 && !EDITABLE_FIELDS.some(k => d[k])) {
+      sh.getRange(rows[i], 1, 1, hm.list.length).clearContent();
     }
-    return { ok: true, student: readStudent(sh, hm, rowNo) };
+  }
+  return rows.length ? rows[0] : -1;
+}
+function findRows(sh, hm, account) {
+  const last = sh.getLastRow(), out = [];
+  if (last < 2) return out;
+  sh.getRange(2, hm.map.account + 1, last - 1, 1).getValues().forEach((r, i) => {
+    if (String(r[0]).trim().toLowerCase() === account) out.push(i + 2);
+  });
+  return out;
+}
+function addSpareRows(sh) {
+  withLock(() => {
+    if (sh.getMaxRows() - sh.getLastRow() >= 5) return;
+    const from = sh.getMaxRows();
+    sh.insertRowsAfter(from, 100);
+    sh.getRange(from + 1, 1, 100, sh.getMaxColumns()).setNumberFormat('@');
   });
 }
 
+/* 存檔順序：同一個分頁（sid）每次存檔號碼（seq）+1，記在快取。看過更新的號碼，就不寫舊的。 */
+function seqKey(account, p) { return p.sid ? 'seq_' + account + '_' + String(p.sid).slice(0, 40) : ''; }
+function newestSeq(key) { try { return Number(CacheService.getScriptCache().get(key)) || 0; } catch (e) { return 0; } }
+function noteSeq(key, seq) {
+  if (!key || !seq) return;
+  try { if (newestSeq(key) < seq) CacheService.getScriptCache().put(key, String(seq), 21600); } catch (e) {}
+}
+
 function saveProgress(p) {
+  const started = Date.now();
   const account = normAccount(p.account);
-  return withLock(() => {
-    const sh = studentSheet(), hm = headerMap(sh);
-    const rowNo = findRow(sh, hm, account);
-    if (rowNo < 0) return { ok: false, error: '找不到這個帳號，請重新登入' };
-    const s = readStudent(sh, hm, rowNo);
-    const step = Math.min(TOTAL_STEPS + 1, Math.max(s.step, Number(p.step) || 1));
-    s.step = step;
-    s.xp = Math.min(TOTAL_STEPS * XP_PER_STEP, Math.max(s.xp, Number(p.xp) || 0)); // 只升不降，保護既有分數
-    s.completed = step > TOTAL_STEPS;
-    const f = p.fields || {};
-    EDITABLE_FIELDS.forEach(k => {
-      if (f[k] === undefined || f[k] === null) return;
-      s[k] = String(f[k]).slice(0, MAX_FIELD_LEN);
-    });
-    s.updatedAt = now();
-    writeStudent(sh, hm, rowNo, s);
-    return { ok: true, student: readStudent(sh, hm, rowNo) };
+  const key = seqKey(account, p), seq = Number(p.seq) || 0;
+  noteSeq(key, seq);
+  const sh = studentSheet(), hm = headerMap(sh);
+  const rowNo = findRow(sh, hm, account);
+  if (rowNo < 0) return { ok: false, noRow: true, error: '找不到這個帳號，請重新登入' };
+  const s = readStudent(sh, hm, rowNo);
+  if (s.account.trim().toLowerCase() !== account) return { ok: false, busy: true, error: '系統現在比較忙，請稍等一下' };
+  if (key && seq && newestSeq(key) > seq) return { ok: true, stale: true, student: s }; // 已經有更新的存檔
+  if (Date.now() - started > SAVE_DEADLINE_MS) return { ok: false, busy: true, error: '系統現在比較忙，請稍等一下' };
+  const step = Math.min(TOTAL_STEPS + 1, Math.max(s.step, Number(p.step) || 1));
+  s.step = step;
+  s.xp = Math.min(TOTAL_STEPS * XP_PER_STEP, Math.max(s.xp, Number(p.xp) || 0)); // 只升不降，保護既有分數
+  s.completed = step > TOTAL_STEPS;
+  const f = p.fields || {};
+  EDITABLE_FIELDS.forEach(k => {
+    if (f[k] === undefined || f[k] === null) return;
+    s[k] = String(f[k]).slice(0, MAX_FIELD_LEN);
   });
+  s.updatedAt = now();
+  writeStudent(sh, hm, rowNo, s);
+  SpreadsheetApp.flush(); // 確定寫進試算表才回報成功
+  return { ok: true, student: s };
 }
 
 function allStudents() {
@@ -212,7 +270,8 @@ function allStudents() {
   if (last < 2) return [];
   return sh.getRange(2, 1, last - 1, hm.list.length).getValues()
     .filter(r => r[hm.map.account])
-    .map(r => rowToStudent(r, hm));
+    .map(r => rowToStudent(r, hm))
+    .filter((s, i, a) => a.findIndex(x => x.account.trim().toLowerCase() === s.account.trim().toLowerCase()) === i);
 }
 
 function resetStudent(account) {
